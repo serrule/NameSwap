@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AssemblyName>NameSwap</AssemblyName>
+    <RootNamespace>NameSwap</RootNamespace>
+    <Version>0.0.0.27</Version>
+    <Author>Ser</Author>
+    <Name>NameSwap</Name>
+    <Punchline>本地自定义修改自己的游戏ID并显示</Punchline>
+    <Description>仅在本机客户端显示层修改自己看到的名字，包括自己的角色名和雇员名；不改动游戏真实数据，不影响其他玩家和其他插件。</Description>
+    <RepoUrl></RepoUrl>
+    <DalamudApiLevel>13</DalamudApiLevel>
+    <LoadRequired>false</LoadRequired>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="DalamudPackager" Version="11.0.0" />
+    <Reference Include="Dalamud">
+      <HintPath>$(DALAMUD_HOME)\Dalamud.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Dalamud.Bindings.ImGui">
+      <HintPath>$(DALAMUD_HOME)\Dalamud.Bindings.ImGui.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="FFXIVClientStructs">
+      <HintPath>$(DALAMUD_HOME)\FFXIVClientStructs.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="InteropGenerator.Runtime">
+      <HintPath>$(DALAMUD_HOME)\InteropGenerator.Runtime.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+</Project>

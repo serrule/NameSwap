@@ -1,0 +1,9 @@
+# 构建产物
+bin/
+obj/
+
+# IDE / 编辑器
+.vs/
+.idea/
+*.user
+*.suo

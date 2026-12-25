@@ -20,7 +20,7 @@ NameSwap 可以改掉你本地显示的玩家名字，包括雇员的名字。
 2. 添加以下地址：
 
    ```
-   待定
+   https://raw.githubusercontent.com/serrule/MyDalamudPlugins/main/pluginmaster.json
    ```
 
 3. 在插件列表中搜索 `NameSwap` 并安装。

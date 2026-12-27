@@ -7,11 +7,11 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AssemblyName>NameSwap</AssemblyName>
     <RootNamespace>NameSwap</RootNamespace>
-    <Version>0.0.0.29</Version>
+    <Version>0.0.0.30</Version>
     <Author>Ser</Author>
     <Name>NameSwap</Name>
-    <Punchline>本地自定义修改自己的游戏ID并显示</Punchline>
-    <Description>仅在本机客户端显示层修改自己看到的名字，包括自己的角色名和雇员名；不改动游戏真实数据，不影响其他玩家和其他插件。</Description>
+    <Punchline>本地自定义修改自己的游戏id并尽量保持游戏原生的方式显示</Punchline>
+    <Description>仅在本机客户端显示层替换你看到的名字，包括自己的角色名和雇员名。不修改游戏真实数据，不影响其他玩家和其他插件，尽量以游戏原生的方式显示。</Description>
     <RepoUrl></RepoUrl>
     <DalamudApiLevel>13</DalamudApiLevel>
     <LoadRequired>false</LoadRequired>

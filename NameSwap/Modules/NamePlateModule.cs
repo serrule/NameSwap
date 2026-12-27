@@ -273,5 +273,7 @@ internal sealed class NamePlateModule : IDisposable
     public void Dispose()
     {
         this.namePlateGui.OnNamePlateUpdate -= this.OnNamePlateUpdate;
+        // 取消订阅后让游戏立刻按原始数据重刷一次名牌，避免卸载瞬间仍停留在上一次改写的名字。
+        this.RequestRedraw();
     }
 }

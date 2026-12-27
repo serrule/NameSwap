@@ -82,6 +82,7 @@ internal sealed unsafe class AddonTextModule : IDisposable
     private readonly IObjectTable objectTable;
     private readonly IPluginLog log;
     private readonly Plugin plugin;
+    private readonly TextRestoreRegistry restoreRegistry;
     private readonly Dictionary<string, long> lastDiagLog = new();
 
     // 已扫描过的未分类窗口（指针 -> addon 名），以及被文本钩子/PostShow 标记为内容变化的未分类窗口。
@@ -89,17 +90,28 @@ internal sealed unsafe class AddonTextModule : IDisposable
     private readonly Dictionary<nint, string> scannedUnknownAddons = new();
     private readonly HashSet<nint> dirtyUnknownAddons = new();
 
+    // 小队列表本地玩家名字节点的前缀/后缀（等级文字、等级同步图标等原始字节），按 addon 指针记录。
+    private readonly Dictionary<nint, PartyNameDecoration> partyNameDecorations = new();
+
+    private readonly record struct PartyNameDecoration(nint Node, byte[] Prefix, byte[] Suffix, byte[] Display);
+
     // 文本节点遍历复用缓冲区，避免每帧扫描窗口时重复创建 List / HashSet。
     private readonly List<nint> textNodeScanBuffer = new();
     private readonly HashSet<nint> visitedUldBuffer = new();
     private readonly HashSet<nint> visitedNodeBuffer = new();
 
-    public AddonTextModule(IAddonLifecycle addonLifecycle, IObjectTable objectTable, IPluginLog log, Plugin plugin)
+    public AddonTextModule(
+        IAddonLifecycle addonLifecycle,
+        IObjectTable objectTable,
+        IPluginLog log,
+        Plugin plugin,
+        TextRestoreRegistry restoreRegistry)
     {
         this.addonLifecycle = addonLifecycle;
         this.objectTable = objectTable;
         this.log = log;
         this.plugin = plugin;
+        this.restoreRegistry = restoreRegistry;
 
         foreach (var addonName in RegisteredAddons)
         {
@@ -216,6 +228,8 @@ internal sealed unsafe class AddonTextModule : IDisposable
             var addonPtr = (nint)addon;
             this.scannedUnknownAddons.Remove(addonPtr);
             this.dirtyUnknownAddons.Remove(addonPtr);
+            this.partyNameDecorations.Remove(addonPtr);
+            this.restoreRegistry.RemoveAddon(addonPtr);
         }
         catch (Exception ex)
         {
@@ -359,6 +373,7 @@ internal sealed unsafe class AddonTextModule : IDisposable
         }
 
         var (scanned, sample, replaced) = this.ReplaceInAddonSentence(
+            addonName,
             addon,
             pairs,
             this.IsDiagLogDue(addonName));
@@ -503,6 +518,7 @@ internal sealed unsafe class AddonTextModule : IDisposable
         }
 
         var (scanned, sample, replaced) = this.ReplaceInAddonSentence(
+            addonName,
             addon,
             [(realName, displayName)],
             this.IsDiagLogDue(addonName));
@@ -683,7 +699,7 @@ internal sealed unsafe class AddonTextModule : IDisposable
                 }
 
                 var (focusScanned, focusSample, focusReplaced) =
-                    ReplaceInTextNodeById(addon, FocusTargetNameNodeId, [(realName, displayName)]);
+                    ReplaceInTextNodeById(addonName, addon, FocusTargetNameNodeId, [(realName, displayName)]);
                 if (focusReplaced > 0)
                 {
                     this.LogDiag(addonName, focusScanned, focusReplaced, focusSample);
@@ -696,6 +712,7 @@ internal sealed unsafe class AddonTextModule : IDisposable
             if (isCharacter)
             {
                 var (charScanned, charSample, charReplaced) = this.ReplaceInAddonSentence(
+                    addonName,
                     addon,
                     [(realName, displayName)],
                     this.IsDiagLogDue(addonName));
@@ -706,7 +723,7 @@ internal sealed unsafe class AddonTextModule : IDisposable
 
                 return;
             }
-            var (_, _, replacedByScan) = this.ReplaceInAddonExact(addon, [(realName, displayName)], collectSamples: false);
+            var (_, _, replacedByScan) = this.ReplaceInAddonExact(addonName, addon, [(realName, displayName)], collectSamples: false);
             this.LogDiag(addonName, 0, replacedByScan, string.Empty);
         }
         catch (Exception ex)
@@ -744,6 +761,7 @@ internal sealed unsafe class AddonTextModule : IDisposable
             }
 
             var (bruteScanned, bruteSample, bruteReplaced) = this.ReplaceInAddonAllText(
+                addonName,
                 addon,
                 realName,
                 bruteDisplayName,
@@ -769,6 +787,7 @@ internal sealed unsafe class AddonTextModule : IDisposable
         }
 
         var (scanned, sample, replaced) = this.ReplaceInAddonSentence(
+            addonName,
             addon,
             [(realName, displayName)],
             this.IsDiagLogDue(addonName));
@@ -782,6 +801,7 @@ internal sealed unsafe class AddonTextModule : IDisposable
     /// 全文本模式兜底：把窗口文本节点里的真实名按 UTF-8 字节做子串全部替换（保留其余字节含载荷），返回带 0 结尾的新字节；未命中返回 null。
     /// </summary>
     private (int Scanned, string Sample, int Replaced) ReplaceInAddonAllText(
+        string addonName,
         AtkUnitBase* addon,
         string target,
         string replacement,
@@ -824,7 +844,9 @@ internal sealed unsafe class AddonTextModule : IDisposable
                 continue;
             }
 
+            var originalBytes = bytes.ToArray();
             textNode->SetText(replacedBytes.AsSpan());
+            this.restoreRegistry.Record((nint)addon, addonName, nodePtr, originalBytes, GetNodeTextBytes(textNode));
             replaced++;
         }
 
@@ -904,7 +926,7 @@ internal sealed unsafe class AddonTextModule : IDisposable
                 var nodeId = addonName == TargetInfoMainTargetAddon
                     ? TargetInfoMainTargetNameNodeId
                     : TargetInfoNameNodeId;
-                var (scanned, sample, replaced) = ReplaceInTextNodeById(addon, nodeId, [(realName, displayName)]);
+                var (scanned, sample, replaced) = ReplaceInTextNodeById(addonName, addon, nodeId, [(realName, displayName)]);
                 if (replaced > 0)
                 {
                     this.LogDiag(addonName, scanned, replaced, sample);
@@ -917,7 +939,7 @@ internal sealed unsafe class AddonTextModule : IDisposable
             var displayName = config.TargetOfTarget.ResolveName(config.DisplayName);
             if (displayName != null && !string.Equals(realName, displayName, StringComparison.Ordinal))
             {
-                var (scanned, sample, replaced) = ReplaceInTextNodeById(addon, TargetOfTargetNodeId, [(realName, displayName)]);
+                var (scanned, sample, replaced) = ReplaceInTextNodeById(addonName, addon, TargetOfTargetNodeId, [(realName, displayName)]);
                 if (replaced > 0)
                 {
                     this.LogDiag(addonName, scanned, replaced, sample);
@@ -928,13 +950,13 @@ internal sealed unsafe class AddonTextModule : IDisposable
 
     private void ReplaceAndLogExact(string addonName, AtkUnitBase* addon, IReadOnlyList<(string Target, string Replacement)> pairs)
     {
-        var (scanned, sample, replaced) = this.ReplaceInAddonExact(addon, pairs, this.IsDiagLogDue(addonName));
+        var (scanned, sample, replaced) = this.ReplaceInAddonExact(addonName, addon, pairs, this.IsDiagLogDue(addonName));
         this.LogDiag(addonName, scanned, replaced, sample);
     }
 
     private void ReplaceAndLogSentence(string addonName, AtkUnitBase* addon, IReadOnlyList<(string Target, string Replacement)> pairs)
     {
-        var (scanned, sample, replaced) = this.ReplaceInAddonSentence(addon, pairs, this.IsDiagLogDue(addonName));
+        var (scanned, sample, replaced) = this.ReplaceInAddonSentence(addonName, addon, pairs, this.IsDiagLogDue(addonName));
         this.LogDiag(addonName, scanned, replaced, sample);
     }
 
@@ -944,7 +966,7 @@ internal sealed unsafe class AddonTextModule : IDisposable
         AtkUnitBase* addon,
         IReadOnlyList<(string Target, string Replacement)> pairs)
     {
-        var (scanned, _, replaced) = this.ReplaceInAddonSentence(addon, pairs, collectSamples: false);
+        var (scanned, _, replaced) = this.ReplaceInAddonSentence(addonName, addon, pairs, collectSamples: false);
         if (replaced > 0)
         {
             this.LogDiag(addonName, scanned, replaced, string.Empty);
@@ -1068,21 +1090,92 @@ internal sealed unsafe class AddonTextModule : IDisposable
             return;
         }
 
-        var current = GetNodeText(nameNode).Trim();
-        if (string.Equals(current, targetName, StringComparison.Ordinal))
+        // 名字节点里除了角色名还带有等级文字、等级同步图标等原始字节（前缀/后缀）。
+        // 必须按字节保留这些装饰，只替换中间的名字片段；否则会像旧版一样把等级/同步标志一起抹掉。
+        var addonPtr = (nint)addon;
+        var nodePtr = (nint)nameNode;
+        var currentBytes = TextRestoreRegistry.TrimTrailingNull(GetNodeTextBytes(nameNode));
+        if (currentBytes.IsEmpty)
         {
             return;
         }
 
-        if (mode == ReplaceMode.AllText)
+        var realNameBytes = Encoding.UTF8.GetBytes(realName);
+        var targetNameBytes = string.Equals(targetName, realName, StringComparison.Ordinal)
+            ? realNameBytes
+            : Encoding.UTF8.GetBytes(targetName);
+
+        var stored = this.partyNameDecorations.TryGetValue(addonPtr, out var cached) && cached.Node == nodePtr
+            ? cached
+            : (PartyNameDecoration?)null;
+
+        byte[] prefix;
+        byte[] suffix;
+        if (stored is { } decoration && MatchesDecoration(currentBytes, decoration.Prefix, decoration.Display, decoration.Suffix))
         {
-            // 写入真实名，交给 TextReplaceModule 的 SetText Hook 统一做全文本替换，
-            // 避免显示名本身含真实名时被 Hook 二次替换。
-            nameNode->SetText(realName);
+            // 节点当前就是我们上次写入的内容：沿用已记录的装饰字节，只按需更新名字。
+            if (decoration.Display.AsSpan().SequenceEqual(targetNameBytes))
+            {
+                return;
+            }
+
+            prefix = decoration.Prefix;
+            suffix = decoration.Suffix;
         }
         else
         {
-            nameNode->SetText(targetName);
+            // 优先匹配更长的那个名字，避免显示名包含真实名（或反之）时把名字片段切错：
+            // 游戏原文只有真实名，我们写入的内容里只有目标显示名。
+            var realFirst = realNameBytes.Length >= targetNameBytes.Length;
+            var primary = realFirst ? realNameBytes : targetNameBytes;
+            var secondary = realFirst ? targetNameBytes : realNameBytes;
+            int foundStart;
+            var foundLength = 0;
+            if (TryFindNameToken(currentBytes, primary, out foundStart))
+            {
+                foundLength = primary.Length;
+            }
+            else if (!primary.AsSpan().SequenceEqual(secondary) && TryFindNameToken(currentBytes, secondary, out foundStart))
+            {
+                foundLength = secondary.Length;
+            }
+
+            if (foundLength > 0)
+            {
+                prefix = currentBytes[..foundStart].ToArray();
+                suffix = currentBytes[(foundStart + foundLength)..].ToArray();
+            }
+            else if (stored is { } fallback)
+            {
+                // 节点被改写成无法识别的新格式时，沿用旧装饰尽力保留原有显示效果。
+                prefix = fallback.Prefix;
+                suffix = fallback.Suffix;
+            }
+            else
+            {
+                return;
+            }
+        }
+
+        this.partyNameDecorations[addonPtr] = new PartyNameDecoration(nodePtr, prefix, suffix, targetNameBytes.ToArray());
+
+        var expected = ConcatBytes(prefix, targetNameBytes, suffix);
+        if (currentBytes.SequenceEqual(expected))
+        {
+            return;
+        }
+
+        var originalFull = ConcatBytes(prefix, realNameBytes, suffix);
+        if (mode == ReplaceMode.AllText)
+        {
+            // 写入带装饰的真实名，交给 TextReplaceModule 的 SetText Hook 统一做全文本替换，
+            // 避免显示名本身含真实名时被 Hook 二次替换；Hook 会记录这次改写供卸载恢复。
+            nameNode->SetText(originalFull.AsSpan());
+        }
+        else
+        {
+            nameNode->SetText(expected.AsSpan());
+            this.restoreRegistry.Record(addonPtr, addonName, nodePtr, originalFull, GetNodeTextBytes(nameNode));
         }
 
         this.LogDiag(addonName, 1, 1, string.Empty);
@@ -1131,6 +1224,7 @@ internal sealed unsafe class AddonTextModule : IDisposable
         var matchedRow = -1;
         AtkTextNode* matchedNode = null;
         var firstPreview = string.Empty;
+        var realNameBytes = Encoding.UTF8.GetBytes(realName);
         for (var i = 0; i < 8; i++)
         {
             var node = partyList->PartyMembers[i].Name;
@@ -1145,7 +1239,8 @@ internal sealed unsafe class AddonTextModule : IDisposable
                 firstPreview = text.Length > 20 ? text[..20] + "…" : text;
             }
 
-            if (!string.Equals(text, realName, StringComparison.Ordinal))
+            var nodeBytes = TextRestoreRegistry.TrimTrailingNull(GetNodeTextBytes(node));
+            if (!TryFindNameToken(nodeBytes, realNameBytes, out _))
             {
                 continue;
             }
@@ -1391,10 +1486,77 @@ internal sealed unsafe class AddonTextModule : IDisposable
     }
 
     /// <summary>
+    /// 在原始字节里查找完整的名字片段（要求前后都是 UTF-8 字符边界，不破坏多字节字符），从后往前找。
+    /// 用于小队列表名字节点里还带有等级/同步图标等前后缀装饰的情况；这里不按 ASCII 字母数字边界限制，
+    /// 因为装饰可能是 SeString 载荷字节，载荷数据字节本身可能就是任意 ASCII 值。
+    /// </summary>
+    private static bool TryFindNameToken(ReadOnlySpan<byte> bytes, ReadOnlySpan<byte> token, out int index)
+    {
+        index = -1;
+        if (token.IsEmpty || bytes.Length < token.Length)
+        {
+            return false;
+        }
+
+        var searchEnd = bytes.Length;
+        while (searchEnd >= token.Length)
+        {
+            var found = bytes[..searchEnd].LastIndexOf(token);
+            if (found < 0)
+            {
+                return false;
+            }
+
+            if (IsUtf8CharBoundary(bytes, found) && IsUtf8CharBoundary(bytes, found + token.Length))
+            {
+                index = found;
+                return true;
+            }
+
+            searchEnd = found + token.Length - 1;
+        }
+
+        return false;
+    }
+
+    private static bool IsUtf8CharBoundary(ReadOnlySpan<byte> bytes, int index)
+    {
+        if (index <= 0 || index >= bytes.Length)
+        {
+            return true;
+        }
+
+        return (bytes[index] & 0xC0) != 0x80;
+    }
+
+    /// <summary>判断节点当前字节是否正好等于「前缀 + 上次写入的显示名 + 后缀」。</summary>
+    private static bool MatchesDecoration(ReadOnlySpan<byte> current, ReadOnlySpan<byte> prefix, ReadOnlySpan<byte> display, ReadOnlySpan<byte> suffix)
+    {
+        if (current.Length != prefix.Length + display.Length + suffix.Length)
+        {
+            return false;
+        }
+
+        return current[..prefix.Length].SequenceEqual(prefix) &&
+               current.Slice(prefix.Length, display.Length).SequenceEqual(display) &&
+               current[(prefix.Length + display.Length)..].SequenceEqual(suffix);
+    }
+
+    private static byte[] ConcatBytes(ReadOnlySpan<byte> prefix, ReadOnlySpan<byte> middle, ReadOnlySpan<byte> suffix)
+    {
+        var result = new byte[prefix.Length + middle.Length + suffix.Length];
+        prefix.CopyTo(result);
+        middle.CopyTo(result.AsSpan(prefix.Length));
+        suffix.CopyTo(result.AsSpan(prefix.Length + middle.Length));
+        return result;
+    }
+
+    /// <summary>
     /// 只处理指定节点 ID 的名字文本节点；节点文本可能带部队标签等额外内容，
     /// 因此用整名边界替换自己名字（独立出现的整名才换，「亚拉戈阿贝贝」这类更长名字不会动）。
     /// </summary>
-    private static (int Scanned, string Sample, int Replaced) ReplaceInTextNodeById(
+    private (int Scanned, string Sample, int Replaced) ReplaceInTextNodeById(
+        string addonName,
         AtkUnitBase* addon,
         uint nodeId,
         IReadOnlyList<(string Target, string Replacement)> pairs)
@@ -1418,12 +1580,15 @@ internal sealed unsafe class AddonTextModule : IDisposable
             return (1, string.Empty, 0);
         }
 
+        var originalBytes = bytes.ToArray();
         textNode->SetText(replacedBytes.AsSpan());
+        this.restoreRegistry.Record((nint)addon, addonName, (nint)textNode, originalBytes, GetNodeTextBytes(textNode));
         return (1, string.Empty, 1);
     }
 
     /// <summary>整段文本与目标名完全相等时替换（用于名字单独成节点的窗口）。</summary>
     private (int Scanned, string Sample, int Replaced) ReplaceInAddonExact(
+        string addonName,
         AtkUnitBase* addon,
         IReadOnlyList<(string Target, string Replacement)> pairs,
         bool collectSamples)
@@ -1468,7 +1633,9 @@ internal sealed unsafe class AddonTextModule : IDisposable
                 continue;
             }
 
+            var originalBytes = GetNodeTextBytes(textNode).ToArray();
             textNode->SetText(newText);
+            this.restoreRegistry.Record((nint)addon, addonName, nodePtr, originalBytes, GetNodeTextBytes(textNode));
             replaced++;
         }
 
@@ -1477,6 +1644,7 @@ internal sealed unsafe class AddonTextModule : IDisposable
 
     /// <summary>整句文本中只替换作为独立名字出现的整名（用于 ScreenText 系统提示、雇员相关窗口等），UTF-8 字节级替换保留载荷。</summary>
     private (int Scanned, string Sample, int Replaced) ReplaceInAddonSentence(
+        string addonName,
         AtkUnitBase* addon,
         IReadOnlyList<(string Target, string Replacement)> pairs,
         bool collectSamples)
@@ -1512,7 +1680,9 @@ internal sealed unsafe class AddonTextModule : IDisposable
                 continue;
             }
 
+            var originalBytes = bytes.ToArray();
             textNode->SetText(replacedBytes.AsSpan());
+            this.restoreRegistry.Record((nint)addon, addonName, nodePtr, originalBytes, GetNodeTextBytes(textNode));
             replaced++;
         }
 
@@ -1700,6 +1870,67 @@ internal sealed unsafe class AddonTextModule : IDisposable
         }
     }
 
+    /// <summary>
+    /// 插件卸载/禁用时，把仍打开窗口里被改写过的文本节点恢复为游戏原文。
+    /// 只在节点当前内容仍等于我们最后写入的内容时才恢复，避免覆盖游戏后来写入的新文本。
+    /// 需在 SetText Hook 卸载之后调用，否则恢复写入的真实名会被 Hook 再次替换。
+    /// </summary>
+    private void RestoreTrackedText()
+    {
+        var restored = 0;
+        var unitManager = RaptureAtkUnitManager.Instance();
+        if (unitManager != null)
+        {
+            foreach (var (addonPtr, entry) in this.restoreRegistry.Enumerate())
+            {
+                var addon = FindLiveAddon(unitManager, entry.AddonName, addonPtr);
+                if (addon == null)
+                {
+                    continue;
+                }
+
+                foreach (var nodePtr in this.EnumerateTextNodes(addon))
+                {
+                    if (!entry.Nodes.TryGetValue(nodePtr, out var record))
+                    {
+                        continue;
+                    }
+
+                    var textNode = (AtkTextNode*)nodePtr;
+                    var current = TextRestoreRegistry.TrimTrailingNull(GetNodeTextBytes(textNode));
+                    if (!current.SequenceEqual(record.Replaced))
+                    {
+                        continue;
+                    }
+
+                    textNode->SetText(record.Original.AsSpan());
+                    restored++;
+                }
+            }
+        }
+
+        this.restoreRegistry.Clear();
+        this.partyNameDecorations.Clear();
+        if (restored > 0)
+        {
+            this.log.Information($"[NameSwap] 已恢复 {restored} 个被修改的界面文本节点。");
+        }
+    }
+
+    private static AtkUnitBase* FindLiveAddon(RaptureAtkUnitManager* unitManager, string addonName, nint expectedAddress)
+    {
+        for (var index = 1; index <= 8; index++)
+        {
+            var addon = unitManager->GetAddonByName(addonName, index);
+            if (addon != null && (nint)addon == expectedAddress)
+            {
+                return addon;
+            }
+        }
+
+        return null;
+    }
+
     public void Dispose()
     {
         foreach (var addonName in RegisteredAddons)
@@ -1710,5 +1941,7 @@ internal sealed unsafe class AddonTextModule : IDisposable
         this.addonLifecycle.UnregisterListener(AddonEvent.PreDraw, this.OnAnyAddonPreDraw);
         this.addonLifecycle.UnregisterListener(AddonEvent.PostShow, this.OnAnyAddonPostShow);
         this.addonLifecycle.UnregisterListener(AddonEvent.PreFinalize, this.OnAnyAddonPreFinalize);
+
+        this.RestoreTrackedText();
     }
 }

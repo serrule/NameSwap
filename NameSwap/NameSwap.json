@@ -4,7 +4,7 @@
   "internalName": "NameSwap",
   "punchline": "本地自定义修改自己的游戏ID并显示",
   "description": "仅在本机客户端显示层修改自己看到的名字，包括自己的角色名和雇员名；不改动游戏真实数据，不影响其他玩家和其他插件。",
-  "version": "0.0.0.27",
+  "version": "0.0.0.29",
   "dalamudApiLevel": 15,
   "applicableVersion": "any",
   "repoUrl": "",

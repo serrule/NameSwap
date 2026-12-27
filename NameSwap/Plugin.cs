@@ -78,14 +78,16 @@ public sealed class Plugin : IDalamudPlugin
                     : config.NamePlateHideCompanyTag;
             },
             this.GetRetainerNamePlateOverride);
-        this.addonTextModule = new AddonTextModule(addonLifecycle, objectTable, log, this);
+        var textRestoreRegistry = new TextRestoreRegistry();
+        this.addonTextModule = new AddonTextModule(addonLifecycle, objectTable, log, this, textRestoreRegistry);
         this.textReplaceModule = new TextReplaceModule(
             gameInterop,
             log,
             this.GetBruteReplacement,
             this.GetNormalRetainerTextPairs,
             this.GetNormalUnknownWindowProbePairs,
-            this.addonTextModule.MarkUnknownAddonDirty);
+            this.addonTextModule.MarkUnknownAddonDirty,
+            textRestoreRegistry);
 
         this.mainWindow = new MainWindow(this);
         this.windowSystem.AddWindow(this.mainWindow);
@@ -514,8 +516,10 @@ public sealed class Plugin : IDalamudPlugin
         this.commandManager.RemoveHandler(CommandName);
 
         this.namePlateModule.Dispose();
-        this.addonTextModule.Dispose();
+
+        // 先卸载 SetText Hook，再恢复被修改过的界面文本，避免恢复写回的真实名被 Hook 再次替换。
         this.textReplaceModule.Dispose();
+        this.addonTextModule.Dispose();
 
         this.windowSystem.RemoveAllWindows();
     }

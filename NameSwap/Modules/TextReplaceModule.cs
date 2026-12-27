@@ -35,6 +35,7 @@ internal sealed unsafe class TextReplaceModule : IDisposable
     private readonly Func<IReadOnlyList<(string Target, string Replacement)>> getNormalRetainerPairs;
     private readonly Func<IReadOnlyList<(string Target, string Replacement)>> getNormalUnknownWindowProbePairs;
     private readonly Action<nint, string>? markUnknownAddonDirty;
+    private readonly TextRestoreRegistry restoreRegistry;
     private readonly Hook<SetTextDelegate>? hook;
     private string? cachedRealName;
     private string? cachedDisplayName;
@@ -56,13 +57,15 @@ internal sealed unsafe class TextReplaceModule : IDisposable
         Func<(string RealName, string DisplayName)?> getReplacement,
         Func<IReadOnlyList<(string Target, string Replacement)>> getNormalRetainerPairs,
         Func<IReadOnlyList<(string Target, string Replacement)>> getNormalUnknownWindowProbePairs,
-        Action<nint, string>? markUnknownAddonDirty)
+        Action<nint, string>? markUnknownAddonDirty,
+        TextRestoreRegistry restoreRegistry)
     {
         this.log = log;
         this.getReplacement = getReplacement;
         this.getNormalRetainerPairs = getNormalRetainerPairs;
         this.getNormalUnknownWindowProbePairs = getNormalUnknownWindowProbePairs;
         this.markUnknownAddonDirty = markUnknownAddonDirty;
+        this.restoreRegistry = restoreRegistry;
 
         try
         {
@@ -100,6 +103,11 @@ internal sealed unsafe class TextReplaceModule : IDisposable
                 if (source.IndexOf(pair.Value.Real) >= 0)
                 {
                     var replaced = ReplaceAll(source, pair.Value.Real, pair.Value.Display);
+                    if (TryGetOwningAddon(thisPtr, out var ownerAddonPtr, out var ownerAddonName))
+                    {
+                        this.restoreRegistry.Record(ownerAddonPtr, ownerAddonName, (nint)thisPtr, source, replaced.AsSpan(0, replaced.Length - 1));
+                    }
+
                     fixed (byte* replacedPtr = replaced)
                     {
                         this.hook.Original(thisPtr, replacedPtr);
@@ -131,6 +139,7 @@ internal sealed unsafe class TextReplaceModule : IDisposable
                             var replaced = ReplaceNamesWithBoundaries(source, this.normalPairs);
                             if (replaced != null)
                             {
+                                this.restoreRegistry.Record(addonPtr, addonName, (nint)thisPtr, source, replaced.AsSpan(0, replaced.Length - 1));
                                 fixed (byte* replacedPtr = replaced)
                                 {
                                     this.hook.Original(thisPtr, replacedPtr);

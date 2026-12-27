@@ -7,7 +7,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AssemblyName>NameSwap</AssemblyName>
     <RootNamespace>NameSwap</RootNamespace>
-    <Version>0.0.0.27</Version>
+    <Version>0.0.0.29</Version>
     <Author>Ser</Author>
     <Name>NameSwap</Name>
     <Punchline>本地自定义修改自己的游戏ID并显示</Punchline>
@@ -15,6 +15,7 @@
     <RepoUrl></RepoUrl>
     <DalamudApiLevel>13</DalamudApiLevel>
     <LoadRequired>false</LoadRequired>
+    <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="DalamudPackager" Version="11.0.0" />
